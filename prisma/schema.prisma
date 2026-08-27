@@ -13,6 +13,40 @@ enum Role {
   ADMIN
 }
 
+enum CourseStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum PurchaseStatus {
+  PENDING
+  PAID
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  REQUIRES_ACTION
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  REJECTED
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
 model User {
   id               String   @id @default(uuid()) @db.Uuid
   email            String   @unique
@@ -22,6 +56,126 @@ model User {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  purchases   Purchase[]
+  enrollments Enrollment[]
+
   @@index([email])
   @@map("users")
+}
+
+model Course {
+  id          String       @id @default(uuid()) @db.Uuid
+  slug        String       @unique
+  title       String
+  description String
+  priceAmount Decimal      @db.Decimal(18, 0)
+  currency    String       @default("VND") @db.VarChar(3)
+  status      CourseStatus @default(DRAFT)
+  version     Int          @default(1)
+  deletedAt   DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  purchases   Purchase[]
+  enrollments Enrollment[]
+
+  @@index([status, deletedAt])
+  @@map("courses")
+}
+
+model Purchase {
+  id                  String         @id @default(uuid()) @db.Uuid
+  userId              String         @db.Uuid
+  courseId            String         @db.Uuid
+  status              PurchaseStatus @default(PENDING)
+  amountSnapshot      Decimal        @db.Decimal(18, 0)
+  currencySnapshot    String         @db.VarChar(3)
+  courseTitleSnapshot String
+  paidAt              DateTime?
+  refundedAt          DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  course          Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  paymentAttempts PaymentAttempt[]
+  enrollment      Enrollment?
+
+  @@unique([userId, courseId])
+  @@index([status, updatedAt])
+  @@map("purchases")
+}
+
+model PaymentAttempt {
+  id                String        @id @default(uuid()) @db.Uuid
+  purchaseId        String        @db.Uuid
+  provider          String        @db.VarChar(32)
+  providerPaymentId String?       @unique
+  idempotencyKey    String        @db.VarChar(128)
+  status            PaymentStatus @default(CREATED)
+  amount            Decimal       @db.Decimal(18, 0)
+  currency          String        @db.VarChar(3)
+  checkoutUrl       String?
+  failureCode       String?
+  failureMessage    String?
+  expiresAt         DateTime?
+  succeededAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+
+  @@unique([purchaseId, idempotencyKey])
+  @@index([purchaseId, status])
+  @@index([status, updatedAt])
+  @@map("payment_attempts")
+}
+
+model Enrollment {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  courseId   String   @db.Uuid
+  purchaseId String   @unique @db.Uuid
+  enrolledAt DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  course   Course   @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, courseId])
+  @@map("enrollments")
+}
+
+model PaymentWebhookEvent {
+  id              String        @id @default(uuid()) @db.Uuid
+  provider        String        @db.VarChar(32)
+  providerEventId String        @db.VarChar(128)
+  eventType       String        @db.VarChar(64)
+  payload         Json
+  status          WebhookStatus @default(RECEIVED)
+  error           String?
+  receivedAt      DateTime      @default(now())
+  processedAt     DateTime?
+
+  @@unique([provider, providerEventId])
+  @@index([status, receivedAt])
+  @@map("payment_webhook_events")
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  type          String       @db.VarChar(64)
+  aggregateType String       @db.VarChar(64)
+  aggregateId   String       @db.VarChar(128)
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now())
+  lockedAt      DateTime?
+  publishedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime     @default(now())
+
+  @@index([status, availableAt])
+  @@map("outbox_events")
 }
